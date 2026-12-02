@@ -23,6 +23,7 @@ public partial class Task
 
     public string Status { get; set; } = null!;
 
+    public string? ImagePath { get; set; }
     public DateTime? ScheduledAt { get; set; }
 
     public bool IsScheduled { get; set; }

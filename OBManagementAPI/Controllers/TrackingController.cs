@@ -12,8 +12,8 @@ namespace OBManagementAPI.Controllers
         private readonly ObmanagementContext _context;
 
         // University ka fixed center point (campus)
-        private const double UNIVERSITY_LAT = 33.706485;
-        private const double UNIVERSITY_LNG = 73.086977;
+        private const double UNIVERSITY_LAT = 33.6432802348074;
+        private const double UNIVERSITY_LNG = 73.07899793114673;
 
         public TrackingController(ObmanagementContext context)
         {

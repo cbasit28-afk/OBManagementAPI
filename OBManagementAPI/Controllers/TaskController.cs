@@ -9,10 +9,12 @@ namespace OBManagementAPI.Controllers
     public class TasksController : ControllerBase
     {
         private readonly ObmanagementContext _context;
+        private readonly IWebHostEnvironment _env;
 
-        public TasksController(ObmanagementContext context)
+        public TasksController(ObmanagementContext context, IWebHostEnvironment env)
         {
             _context = context;
+            _env = env;
         }
 
         // -----------------------------------------------------------------------
@@ -46,7 +48,7 @@ namespace OBManagementAPI.Controllers
         // Updated to support Scheduling (Now/Later)
         // -----------------------------------------------------------------------
         [HttpPost("createTask")]
-        public async Task<IActionResult> CreateTask([FromBody] CreateTaskRequest request)
+        public async Task<IActionResult> CreateTask([FromForm] CreateTaskRequest request)
         {
             // Validate Faculty
             var faculty = await _context.Accounts
@@ -107,6 +109,48 @@ namespace OBManagementAPI.Controllers
             //    scheduledTime = DateTime.Now;
             //}
 
+
+
+            string? imagePath = null;
+
+            if (request.Image != null && request.Image.Length > 0)
+            {
+                // Check image size (Maximum 5MB)
+                if (request.Image.Length > 5 * 1024 * 1024)
+                    return BadRequest(new { message = "Image must be 5MB or smaller" });
+
+                // Check image extension
+                var ext = Path.GetExtension(request.Image.FileName).ToLowerInvariant();
+
+                var allowed = new[] { ".jpg", ".jpeg", ".png", ".webp" };
+
+                if (!allowed.Contains(ext))
+                    return BadRequest(new { message = "Only jpg, jpeg, png, webp images are allowed" });
+
+                // Create upload folder
+                var folder = Path.Combine(
+                    _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot"),
+                    "uploads",
+                    "tasks"
+                );
+
+                Directory.CreateDirectory(folder);
+
+                // Generate unique file name
+                var fileName = $"task_{Guid.NewGuid():N}{ext}";
+
+                // Save image
+                using (var stream = new FileStream(
+                    Path.Combine(folder, fileName),
+                    FileMode.Create))
+                {
+                    await request.Image.CopyToAsync(stream);
+                }
+
+                // Save image path
+                imagePath = $"/uploads/tasks/{fileName}";
+            }
+
             // Create Task Object
             var task = new OBManagementAPI.Models.Task
             {
@@ -119,7 +163,8 @@ namespace OBManagementAPI.Controllers
                 IsScheduled = isScheduled,
                 Status = "Pending",
                 Rating = null,
-                Remarks = null
+                Remarks = null,
+                ImagePath = imagePath
             };
 
             _context.Tasks.Add(task);
@@ -150,7 +195,41 @@ namespace OBManagementAPI.Controllers
             return Ok(locations);
         }
 
+        // POST api/tasks/locations (Naya location add karne ke liye)
+        [HttpPost("Addlocations")]
+        public async Task<IActionResult> AddLocation([FromBody] AddLocationRequest req)
+        {
+            if (string.IsNullOrWhiteSpace(req.Name))
+                return BadRequest(new { message = "Location name is required" });
 
+            if (req.Latitude < -90 || req.Latitude > 90 || req.Longitude < -180 || req.Longitude > 180)
+                return BadRequest(new { message = "Invalid coordinates" });
+
+            var name = req.Name.Trim();
+
+            var exists = await _context.Locations
+                .AnyAsync(l => l.Name.ToLower() == name.ToLower());
+            if (exists)
+                return BadRequest(new { message = "A location with this name already exists" });
+
+            var location = new Location
+            {
+                Name = name,
+                Latitude = req.Latitude,
+                Longitude = req.Longitude
+            };
+
+            _context.Locations.Add(location);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                id = location.Id,
+                name = location.Name,
+                latitude = location.Latitude,
+                longitude = location.Longitude
+            });
+        }
 
 
         // -----------------------------------------------------------------------
@@ -183,41 +262,83 @@ namespace OBManagementAPI.Controllers
         }
 
 
+        // GET api/tasks/byfaculty/{facultyId}
         [HttpGet("byfaculty/{facultyId}")]
         public async Task<IActionResult> GetOfficeBoysByFaculty(int facultyId)
         {
-            // Step 1 — Check faculty exists
+            // Step 1: Check karo ke kya is ID ka koi Faculty exist karta hai?
             var faculty = await _context.Accounts
-                .FirstOrDefaultAsync(a => a.Id == facultyId && a.Role == 2);
+                .FirstOrDefaultAsync(a => a.Id == facultyId && a.Role == 2); // Role 2 = Faculty
 
+            // Agar faculty nahi mili toh error return karo
             if (faculty == null)
                 return NotFound(new { message = "Faculty not found" });
 
-            // Step 2 — Get ALL floor numbers of this faculty's offices
+            // Step 2: Us Faculty ke assigned offices ki floors (Floor IDs) nikaalo
             var facultyFloorIds = await _context.FacultyMemberOffices
                 .Where(f => f.FacultyAccountId == facultyId)
-                .Select(f => f.Office.BuildingFloorId)
-                .Distinct()
-                .ToListAsync();
+                .Select(f => f.Office.BuildingFloorId) // Sirf floor IDs select karo
+                .Distinct() // Duplicate floors hatao
+                .ToListAsync(); // List mein convert karo
 
+            // Agar us faculty ko koi floor assign nahi hai, toh error do
             if (!facultyFloorIds.Any())
                 return NotFound(new { message = "No floor assigned to this faculty" });
 
-            // Step 3 — Get OfficeBoys assigned to those floors
-            var officeBoys = await _context.OfficeBoyAssignedFloors
-                .Where(o => facultyFloorIds.Contains(o.FloorId) && o.Status == "Active")
-                .GroupBy(o => new { o.OfficeBoyAccount.Id, o.OfficeBoyAccount.Name, o.Floor.Number })
+
+            // Step 3: Un floors par jo Office Boys assigned hain, unka raw data database se laao
+            var rawData = await _context.OfficeBoyAssignedFloors
+                .Where(o => facultyFloorIds.Contains(o.FloorId) && o.Status == "Active") // Sirf Active Office Boys
+                .Select(o => new
+                {
+                    Id = o.OfficeBoyAccount.Id,               // Office Boy ki ID
+                    Name = o.OfficeBoyAccount.Name,           // Office Boy ka Naam
+                    ImagePath = o.OfficeBoyAccount.ImagePath, // 👈 Photo ka Path (YAHAN SE AAYEGA)
+                    Floor = o.Floor.Number,                   // Floor ka Naam (e.g. Ground Floor)
+                    OfficeName = o.Office.OfficeName          // Office ka Naam (e.g. G1)
+                })
+                .ToListAsync(); // Database se data fetch karo (Bina GroupBy ke)
+
+            // Step 4: Ab C# (Memory) mein GroupBy karo taake ek Office Boy ki multiple offices ek sath aayen
+            var officeBoys = rawData
+                .GroupBy(o => new { o.Id, o.Name, o.ImagePath, o.Floor }) // Ek unique office boy banane ke liye group karo
                 .Select(g => new
                 {
-                    id = g.Key.Id,
-                    name = g.Key.Name,
-                    floor = g.Key.Number,
-                    assignedOffices = g.Select(x => x.Office.OfficeName).ToList()
+                    id = g.Key.Id,                                  // Frontend ko ID
+                    name = g.Key.Name,                              // Frontend ko Naam
+                    imagePath = g.Key.ImagePath,                    // 👈 Frontend ko ImagePath (Yeh Flutter ko chahiye)
+                    floor = g.Key.Floor,                            // Frontend ko Floor
+                    assignedOffices = g.Select(x => x.OfficeName).ToList() // Us office boy ki saari offices ki list
                 })
-                .ToListAsync();
+                .ToList(); // Final list banao
 
+            // Step 5: Data wapas frontend (Flutter) ko bhej do
             return Ok(officeBoys);
         }
+
+
+        [HttpPut("{id}/start")]
+        public async Task<IActionResult> StartTask(int id)
+        {
+            var task = await _context.Tasks.FindAsync(id);
+
+            if (task == null)
+                return NotFound(new { message = "Task not found" });
+
+            if (task.Status == "Completed")
+                return BadRequest(new { message = "Task is already completed" });
+
+            if (task.Status == "In Progress")
+                return BadRequest(new { message = "Task is already in progress" });
+
+            task.Status = "In Progress";
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new { message = "Task started" });
+        }
+
+
 
         [HttpPut("{id}/complete")]
         public async Task<IActionResult> CompleteTask(int id)
@@ -337,7 +458,7 @@ namespace OBManagementAPI.Controllers
                 return StatusCode(500, new { message = "Error fetching data", error = ex.Message });
             }
         }
-    
+
 
 
 
@@ -351,7 +472,8 @@ namespace OBManagementAPI.Controllers
                 var rawTasks = await _context.Tasks
                     .Where(t => t.FacultyAccountId == facultyId)
                     .OrderByDescending(t => t.TaskTime) // Latest task upar aayega
-                    .Select(t => new {
+                    .Select(t => new
+                    {
                         taskId = t.Id,
                         description = t.Description,
                         locationName = t.Location.Name,           // ← Auto JOIN ho jayega
@@ -359,7 +481,8 @@ namespace OBManagementAPI.Controllers
                         status = t.Status,
                         taskTime = t.TaskTime,
                         rating = t.Rating,
-                        remarks = t.Remarks
+                        remarks = t.Remarks,
+                        imagePath = t.ImagePath
                     })
                     .ToListAsync();
 
@@ -416,14 +539,22 @@ namespace OBManagementAPI.Controllers
         public int FacultyAccountId { get; set; }
         public int OfficeBoyAccountId { get; set; }
         public int LocationId { get; set; }
-        public string Description { get; set; }
+        public string? Description { get; set; }
         public string TaskMode { get; set; } // "now" or "later"
         public DateTime? ScheduledAt { get; set; } // Required if TaskMode is "later"
+        public IFormFile? Image { get; set; }
     }
 
     public class RateTaskRequest
     {
         public int Rating { get; set; }
-        public string Remarks { get; set; }
+        public string? Remarks { get; set; }
+    }
+
+    public class AddLocationRequest
+    {
+        public string Name { get; set; } = null!;
+        public double Latitude { get; set; }
+        public double Longitude { get; set; }
     }
 }

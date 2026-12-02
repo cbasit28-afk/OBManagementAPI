@@ -52,6 +52,9 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("AllowFrontend");
 
+
+// ✅ YAHAN ADD KAREIN (Images ko allow karne ke liye)
+app.UseStaticFiles();
 app.UseAuthorization();
 
 app.MapControllers();

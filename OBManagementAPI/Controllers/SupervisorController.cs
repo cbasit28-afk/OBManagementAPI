@@ -198,6 +198,7 @@ namespace OBManagementAPI.Controllers
                 {
                     id = a.Id,
                     name = a.Name,
+                    imagePath = a.ImagePath,
                     // List of floor numbers assigned to this officeboy
                     assignedFloors = a.OfficeBoyAssignedFloors
                         .Select(f => f.Floor.Number)
@@ -239,6 +240,7 @@ namespace OBManagementAPI.Controllers
                 {
                     id = a.Id,
                     name = a.Name,
+                    imagePath = a.ImagePath,
                     office = a.FacultyMemberOffices
                                 .Select(f => f.Office.OfficeName)
                                 .FirstOrDefault(),

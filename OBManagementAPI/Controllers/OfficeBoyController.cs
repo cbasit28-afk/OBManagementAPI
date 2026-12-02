@@ -101,11 +101,15 @@ namespace OBManagementAPI.Controllers
                     taskId = t.Id,
                     description = t.Description,
                     location = t.Location.Name,         // from Location table
+                    latitude = t.Location.Latitude,      
+                    longitude = t.Location.Longitude,
+
                     assignedBy = t.FacultyAccount.Name,   // from Account table (Faculty)
                     status = t.Status,
                     taskTime = t.TaskTime,
                     rating = t.Rating,
-                    remarks = t.Remarks
+                    remarks = t.Remarks,
+                    imagePath = t.ImagePath
                 })
                 .ToListAsync();
 
@@ -128,13 +132,17 @@ namespace OBManagementAPI.Controllers
                     taskId = t.Id,
                     description = t.Description,
                     location = t.Location.Name,
+                    latitude = t.Location.Latitude,     // 👈 YEH NAYA
+                    longitude = t.Location.Longitude,
+
                     assignedBy = t.FacultyAccount.Name,
                     status = t.Status,
                     taskTime = t.TaskTime,
                     scheduledAt = t.ScheduledAt,      // ✅ ADD THIS LINE
                     isScheduled = t.IsScheduled,       // ✅ ADD THIS LINE
                     rating = t.Rating,
-                    remarks = t.Remarks
+                    remarks = t.Remarks,
+                    imagePath = t.ImagePath
                 })
                 .ToListAsync();
 
